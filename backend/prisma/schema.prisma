@@ -1,0 +1,113 @@
+generator client {
+  provider = "prisma-client-js"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum RoleCode {
+  OWNER
+  ACCOUNTANT
+  STAFF
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        RoleCode @unique
+  name        String   @db.VarChar(50)
+  description String?  @db.VarChar(255)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  users User[]
+
+  @@map("roles")
+}
+
+model Office {
+  id        String   @id @default(cuid())
+  name      String   @db.VarChar(150)
+  code      String   @unique @db.VarChar(40)
+  email     String   @unique @db.VarChar(255)
+  phone     String?  @db.VarChar(30)
+  address   String?  @db.VarChar(500)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  users         User[]
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]
+
+  @@index([isActive])
+  @@map("offices")
+}
+
+model User {
+  id           String    @id @default(cuid())
+  officeId     String
+  roleId       String
+  fullName     String    @db.VarChar(120)
+  email        String    @unique @db.VarChar(255)
+  passwordHash String    @db.VarChar(255)
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  office        Office         @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  role          Role           @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  refreshTokens RefreshToken[]
+  auditLogs     AuditLog[]     @relation("AuditActor")
+
+  @@index([officeId])
+  @@index([officeId, isActive])
+  @@index([roleId])
+  @@map("users")
+}
+
+model RefreshToken {
+  id                String    @id @default(cuid())
+  officeId          String
+  userId            String
+  tokenHash         String    @unique @db.VarChar(128)
+  familyId          String    @db.VarChar(64)
+  expiresAt         DateTime
+  revokedAt         DateTime?
+  replacedByTokenId String?   @db.VarChar(64)
+  userAgent         String?   @db.VarChar(255)
+  ipAddress         String?   @db.VarChar(64)
+  createdAt         DateTime  @default(now())
+
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([officeId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  officeId    String
+  actorUserId String?
+  action      String   @db.VarChar(80)
+  targetType  String?  @db.VarChar(60)
+  targetId    String?  @db.VarChar(64)
+  metadata    Json?
+  ipAddress   String?  @db.VarChar(64)
+  userAgent   String?  @db.VarChar(255)
+  createdAt   DateTime @default(now())
+
+  office    Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  actorUser User?  @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([officeId, createdAt])
+  @@index([actorUserId])
+  @@index([action])
+  @@map("audit_logs")
+}
