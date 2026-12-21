@@ -1,20 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
-  "framework": null,
+  "framework": "express",
   "installCommand": "npm ci --include=dev",
-  "buildCommand": "npm run build && node -e \"require('fs').mkdirSync('public',{recursive:true})\"",
-  "outputDirectory": "public",
+  "buildCommand": "npm run build",
   "functions": {
-    "api/index.ts": {
+    "src/app.ts": {
       "maxDuration": 30,
-      "includeFiles": "dist/**"
+      "includeFiles": "src/generated/**"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index"
-    }
-  ]
+  }
 }
