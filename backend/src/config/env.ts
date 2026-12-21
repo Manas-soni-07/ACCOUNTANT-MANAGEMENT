@@ -121,8 +121,10 @@ function loadEnv() {
     if (data.CORS_ORIGIN === '*') {
       throw new Error('CORS_ORIGIN cannot be wildcard (*) in production');
     }
-    if (data.STORAGE_PROVIDER === 'local') {
-      throw new Error('STORAGE_PROVIDER must be configured as private s3 in production');
+    if (data.FEATURE_DOCUMENT_UPLOADS && data.STORAGE_PROVIDER === 'local') {
+      throw new Error(
+        'STORAGE_PROVIDER must be configured as private s3 in production when FEATURE_DOCUMENT_UPLOADS is enabled'
+      );
     }
     if (data.FEATURE_SUPER_ADMIN && !data.PLATFORM_ADMIN_JWT_SECRET) {
       throw new Error('PLATFORM_ADMIN_JWT_SECRET must be set explicitly in production');

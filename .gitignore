@@ -12,6 +12,7 @@ build/
 coverage/
 .expo/
 web-build/
+.vercel/
 /storage/
 /backend/storage/
 

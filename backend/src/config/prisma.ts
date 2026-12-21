@@ -7,6 +7,12 @@ function buildAdapter(databaseUrl: string): PrismaMariaDb {
   const url = new URL(databaseUrl);
   const database = url.pathname.replace(/^\//, '');
 
+  const isVercel = process.env.VERCEL === '1';
+  const effectiveConnectionLimit =
+    isVercel && process.env.DB_CONNECTION_LIMIT === undefined
+      ? Math.min(env.DB_CONNECTION_LIMIT, 3)
+      : env.DB_CONNECTION_LIMIT;
+
   return new PrismaMariaDb(
     {
       host: url.hostname,
@@ -16,7 +22,7 @@ function buildAdapter(databaseUrl: string): PrismaMariaDb {
       database: database || undefined,
       connectTimeout: env.DB_CONNECT_TIMEOUT_MS,
       acquireTimeout: env.DB_CONNECT_TIMEOUT_MS,
-      connectionLimit: env.DB_CONNECTION_LIMIT,
+      connectionLimit: effectiveConnectionLimit,
       ssl: {
         rejectUnauthorized: env.DB_SSL_REJECT_UNAUTHORIZED,
       },
@@ -39,9 +45,8 @@ export const prisma: PrismaClient =
     },
   });
 
-if (env.NODE_ENV !== 'production') {
-  globalForPrisma.prisma = prisma;
-}
+// Reuse a single Prisma/MariaDB pool across warm serverless invocations and dev reloads
+globalForPrisma.prisma = prisma;
 
 export async function checkDatabaseHealth(): Promise<boolean> {
   try {

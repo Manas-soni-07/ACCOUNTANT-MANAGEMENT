@@ -13,9 +13,17 @@ function resolveCorsOrigin(): cors.CorsOptions['origin'] {
     return '*';
   }
   const allowed = env.CORS_ORIGIN.split(',')
-    .map((origin) => origin.trim())
+    .map((origin) => origin.trim().replace(/\/+$/, ''))
     .filter(Boolean);
-  return allowed;
+  return (origin, callback) => {
+    // Allow non-browser clients (React Native/Expo mobile app, curl, server-to-server)
+    if (!origin) {
+      callback(null, true);
+      return;
+    }
+    const normalized = origin.trim().replace(/\/+$/, '');
+    callback(null, allowed.includes(normalized));
+  };
 }
 
 export function createApp(): Express {
