@@ -6,6 +6,8 @@ export default defineConfig({
     globals: true,
     include: ['tests/**/*.test.ts'],
     clearMocks: true,
+    fileParallelism: false,
+    hookTimeout: 30000,
     testTimeout: 15000,
     env: {
       NODE_ENV: 'test',

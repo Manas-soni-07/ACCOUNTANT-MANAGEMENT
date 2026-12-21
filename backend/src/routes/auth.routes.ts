@@ -8,6 +8,7 @@ import {
 } from '../controllers/auth.controller';
 import { authenticate, optionalAuthenticate } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/rateLimit';
+import { requireFeature } from '../middleware/requireFeature';
 import { validate } from '../middleware/validate';
 import {
   loginSchema,
@@ -20,6 +21,7 @@ const router = Router();
 
 router.post(
   '/register-office',
+  requireFeature('publicOfficeRegistration', 'Public office registration'),
   authRateLimiter,
   validate({ body: registerOfficeSchema }),
   registerOfficeHandler

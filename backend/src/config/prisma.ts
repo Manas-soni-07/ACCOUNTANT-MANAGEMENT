@@ -33,6 +33,10 @@ export const prisma: PrismaClient =
   globalForPrisma.prisma ??
   new PrismaClient({
     adapter: buildAdapter(env.DATABASE_URL),
+    transactionOptions: {
+      maxWait: env.DB_CONNECT_TIMEOUT_MS,
+      timeout: Math.max(env.DB_CONNECT_TIMEOUT_MS, 20000),
+    },
   });
 
 if (env.NODE_ENV !== 'production') {

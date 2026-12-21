@@ -1,4 +1,5 @@
 import { NextFunction, Request, Response } from 'express';
+import multer from 'multer';
 import { ZodError } from 'zod';
 import { Prisma } from '../generated/prisma';
 import { AppError, NotFoundError } from '../utils/errors';
@@ -38,6 +39,22 @@ export function errorHandler(
           path: issue.path.join('.'),
           message: issue.message,
         })),
+      },
+      requestId: req.requestId,
+    });
+    return;
+  }
+
+  if (err instanceof multer.MulterError) {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Uploaded file exceeds the maximum allowed file size'
+        : `File upload error: ${err.message}`;
+    res.status(400).json({
+      success: false,
+      error: {
+        code: 'UPLOAD_ERROR',
+        message,
       },
       requestId: req.requestId,
     });
@@ -90,6 +107,24 @@ export function errorHandler(
       ? { stack: err.stack }
       : {}),
   });
+
+  if (env.ERROR_MONITORING_WEBHOOK_URL && env.NODE_ENV !== 'test') {
+    void fetch(env.ERROR_MONITORING_WEBHOOK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        service: 'accountpro-backend',
+        environment: env.NODE_ENV,
+        requestId: req.requestId,
+        method: req.method,
+        path: req.originalUrl,
+        error: err instanceof Error ? err.message : 'Unknown error',
+        timestamp: new Date().toISOString(),
+      }),
+    }).catch(() => {
+      // Non-blocking error telemetry hook
+    });
+  }
 
   res.status(500).json({
     success: false,

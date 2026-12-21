@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SubscriptionPlanCode } from '../generated/prisma';
 
 const passwordSchema = z
   .string()
@@ -22,6 +23,7 @@ export const registerOfficeSchema = z
     ownerName: z.string().trim().min(2, 'Owner name must be at least 2 characters').max(120),
     ownerEmail: z.string().trim().toLowerCase().email('Invalid owner email address').max(255),
     password: passwordSchema,
+    planCode: z.nativeEnum(SubscriptionPlanCode).optional(),
   })
   .strict();
 

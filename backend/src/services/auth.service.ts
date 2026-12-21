@@ -1,10 +1,12 @@
 import crypto from 'crypto';
-import { Prisma, RoleCode } from '../generated/prisma';
+import { RoleCode, Prisma, PrismaClient } from '../generated/prisma';
+import { isFeatureEnabled } from '../config/features';
 import { prisma } from '../config/prisma';
 import { AuthContext } from '../types/express';
 import {
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   UnauthorizedError,
 } from '../utils/errors';
 import {
@@ -19,6 +21,7 @@ import {
 } from '../utils/tokens';
 import { LoginInput, RegisterOfficeInput } from '../validators/auth.validator';
 import { recordAuditLog } from './audit.service';
+import { ensureDefaultPlans, initializeOfficeTrialSubscription } from './subscription.service';
 
 export interface RequestMeta {
   ipAddress?: string;
@@ -40,12 +43,11 @@ const ROLE_DEFINITIONS: Record<RoleCode, { name: string; description: string }> 
   },
 };
 
-export async function ensureRole(
-  tx: Prisma.TransactionClient,
-  code: RoleCode
-) {
+type DbClient = PrismaClient | Prisma.TransactionClient;
+
+export async function ensureRole(db: DbClient, code: RoleCode) {
   const def = ROLE_DEFINITIONS[code];
-  return tx.role.upsert({
+  return db.role.upsert({
     where: { code },
     update: {},
     create: {
@@ -82,6 +84,9 @@ export function sanitizeAuthUser(user: {
     phone: string | null;
     address: string | null;
     isActive: boolean;
+    isSuspended?: boolean;
+    onboardingStep?: number;
+    onboardingCompletedAt?: Date | null;
   };
 }) {
   return {
@@ -104,6 +109,9 @@ export function sanitizeAuthUser(user: {
       phone: user.office.phone,
       address: user.office.address,
       isActive: user.office.isActive,
+      isSuspended: user.office.isSuspended ?? false,
+      onboardingStep: user.office.onboardingStep ?? 1,
+      onboardingCompletedAt: user.office.onboardingCompletedAt ?? null,
     },
   };
 }
@@ -132,61 +140,98 @@ export async function registerOffice(
   const refresh = generateRefreshToken();
   const familyId = crypto.randomUUID();
 
-  const result = await prisma.$transaction(async (tx) => {
-    const ownerRole = await ensureRole(tx, RoleCode.OWNER);
-    await ensureRole(tx, RoleCode.ACCOUNTANT);
-    await ensureRole(tx, RoleCode.STAFF);
+  // Ensure catalog roles and SaaS plans (only when SaaS/enforcement is enabled) outside the tenant transaction
+  const shouldInitSubscription =
+    isFeatureEnabled('saasBilling') || isFeatureEnabled('subscriptionEnforcement');
+  const [ownerRole] = await Promise.all([
+    ensureRole(prisma, RoleCode.OWNER),
+    ensureRole(prisma, RoleCode.ACCOUNTANT),
+    ensureRole(prisma, RoleCode.STAFF),
+    shouldInitSubscription ? ensureDefaultPlans(prisma) : Promise.resolve(),
+  ]);
 
-    const office = await tx.office.create({
-      data: {
-        name: input.officeName,
-        code: generateOfficeCode(input.officeName),
-        email: input.officeEmail,
-        phone: input.officePhone ?? null,
-        address: input.officeAddress ?? null,
+  let result;
+  try {
+    result = await prisma.$transaction(
+      async (tx) => {
+        const office = await tx.office.create({
+          data: {
+            name: input.officeName,
+            code: generateOfficeCode(input.officeName),
+            email: input.officeEmail,
+            phone: input.officePhone ?? null,
+            address: input.officeAddress ?? null,
+            onboardingStep: input.officePhone || input.officeAddress ? 2 : 1,
+          },
+        });
+
+        const user = await tx.user.create({
+          data: {
+            officeId: office.id,
+            roleId: ownerRole.id,
+            fullName: input.ownerName,
+            email: input.ownerEmail,
+            passwordHash,
+            lastLoginAt: new Date(),
+          },
+          include: {
+            role: true,
+            office: true,
+          },
+        });
+
+        if (shouldInitSubscription) {
+          await initializeOfficeTrialSubscription(
+            tx,
+            office.id,
+            input.planCode,
+            user.id
+          );
+        }
+
+        await tx.refreshToken.create({
+          data: {
+            officeId: office.id,
+            userId: user.id,
+            tokenHash: refresh.tokenHash,
+            familyId,
+            expiresAt: refresh.expiresAt,
+            ipAddress: meta.ipAddress?.slice(0, 64) ?? null,
+            userAgent: meta.userAgent?.slice(0, 255) ?? null,
+          },
+        });
+
+        await recordAuditLog(tx, {
+          officeId: office.id,
+          actorUserId: user.id,
+          action: 'OFFICE_REGISTERED',
+          targetType: 'Office',
+          targetId: office.id,
+          metadata: {
+            officeCode: office.code,
+            ownerRole: RoleCode.OWNER,
+            planCode: input.planCode ?? 'PROFESSIONAL',
+          },
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        });
+
+        return user;
       },
-    });
-
-    const user = await tx.user.create({
-      data: {
-        officeId: office.id,
-        roleId: ownerRole.id,
-        fullName: input.ownerName,
-        email: input.ownerEmail,
-        passwordHash,
-        lastLoginAt: new Date(),
-      },
-      include: {
-        role: true,
-        office: true,
-      },
-    });
-
-    await tx.refreshToken.create({
-      data: {
-        officeId: office.id,
-        userId: user.id,
-        tokenHash: refresh.tokenHash,
-        familyId,
-        expiresAt: refresh.expiresAt,
-        ipAddress: meta.ipAddress?.slice(0, 64) ?? null,
-        userAgent: meta.userAgent?.slice(0, 255) ?? null,
-      },
-    });
-
-    await recordAuditLog(tx, {
-      officeId: office.id,
-      actorUserId: user.id,
-      action: 'OFFICE_REGISTERED',
-      targetType: 'Office',
-      targetId: office.id,
-      metadata: { officeCode: office.code, ownerRole: RoleCode.OWNER },
-      ipAddress: meta.ipAddress,
-      userAgent: meta.userAgent,
-    });
-
-    return user;
-  });
+      {
+        maxWait: 15000,
+        timeout: 20000,
+      }
+    );
+  } catch (err) {
+    if (
+      err instanceof Prisma.PrismaClientKnownRequestError &&
+      err.code === 'P2002'
+    ) {
+      throw new ConflictError('Office email or owner email is already registered');
+    }
+    throw err;
+  }
 
   const accessToken = signAccessToken({
     sub: result.id,
@@ -232,10 +277,19 @@ export async function login(input: LoginInput, meta: RequestMeta) {
     throw new UnauthorizedError('Invalid email or password', 'INVALID_CREDENTIALS');
   }
 
-  if (!user.isActive || !user.office.isActive) {
+  if (!user.isActive || !user.office.isActive || user.office.isSuspended) {
     throw new UnauthorizedError(
-      'Your account or office is currently inactive. Contact your office owner.',
-      'ACCOUNT_INACTIVE'
+      user.office.isSuspended
+        ? 'Your office account is suspended. Contact platform support.'
+        : 'Your account or office is currently inactive. Contact your office owner.',
+      user.office.isSuspended ? 'OFFICE_SUSPENDED' : 'ACCOUNT_INACTIVE'
+    );
+  }
+
+  if (user.role.code === RoleCode.STAFF && !isFeatureEnabled('staffManagement')) {
+    throw new ForbiddenError(
+      'Only Owner and Accountant accounts can access this private office.',
+      'FEATURE_DISABLED'
     );
   }
 
@@ -348,12 +402,26 @@ export async function refreshSession(rawRefreshToken: string, meta: RequestMeta)
   }
 
   const { user } = existingToken;
-  if (!user.isActive || !user.office.isActive) {
+  if (!user.isActive || !user.office.isActive || user.office.isSuspended) {
     await prisma.refreshToken.update({
       where: { id: existingToken.id },
       data: { revokedAt: new Date() },
     });
-    throw new UnauthorizedError('Account or office is inactive', 'ACCOUNT_INACTIVE');
+    throw new UnauthorizedError(
+      user.office.isSuspended ? 'Office account is suspended' : 'Account or office is inactive',
+      user.office.isSuspended ? 'OFFICE_SUSPENDED' : 'ACCOUNT_INACTIVE'
+    );
+  }
+
+  if (user.role.code === RoleCode.STAFF && !isFeatureEnabled('staffManagement')) {
+    await prisma.refreshToken.update({
+      where: { id: existingToken.id },
+      data: { revokedAt: new Date() },
+    });
+    throw new ForbiddenError(
+      'Only Owner and Accountant accounts can access this private office.',
+      'FEATURE_DISABLED'
+    );
   }
 
   const nextRefresh = generateRefreshToken();
@@ -495,8 +563,15 @@ export async function getCurrentProfile(authContext: AuthContext) {
     },
   });
 
-  if (!user || !user.isActive || !user.office.isActive) {
+  if (!user || !user.isActive || !user.office.isActive || user.office.isSuspended) {
     throw new UnauthorizedError('Session is no longer active');
+  }
+
+  if (user.role.code === RoleCode.STAFF && !isFeatureEnabled('staffManagement')) {
+    throw new ForbiddenError(
+      'Only Owner and Accountant accounts can access this private office.',
+      'FEATURE_DISABLED'
+    );
   }
 
   return sanitizeAuthUser(user);

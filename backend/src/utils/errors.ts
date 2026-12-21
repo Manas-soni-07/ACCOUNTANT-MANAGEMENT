@@ -39,8 +39,22 @@ export class UnauthorizedError extends AppError {
 }
 
 export class ForbiddenError extends AppError {
-  constructor(message = 'Insufficient permissions') {
-    super(message, 403, 'FORBIDDEN');
+  constructor(
+    message = 'Insufficient permissions',
+    code = 'FORBIDDEN',
+    details?: unknown
+  ) {
+    super(message, 403, code, details);
+  }
+}
+
+export class PaymentRequiredError extends AppError {
+  constructor(
+    message = 'Subscription action required',
+    code = 'SUBSCRIPTION_RESTRICTED',
+    details?: unknown
+  ) {
+    super(message, 402, code, details);
   }
 }
 

@@ -5,8 +5,11 @@ import { logger } from './utils/logger';
 
 const app = createApp();
 
-const server = app.listen(env.PORT, () => {
+const HOST = '0.0.0.0';
+
+const server = app.listen(env.PORT, HOST, () => {
   logger.info('AccountPro backend listening', {
+    host: HOST,
     port: env.PORT,
     nodeEnv: env.NODE_ENV,
   });

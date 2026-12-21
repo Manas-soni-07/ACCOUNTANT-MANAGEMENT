@@ -11,6 +11,15 @@ const REDACTED_KEYS = new Set([
   'secret',
   'jwt_access_secret',
   'jwt_refresh_secret',
+  's3_access_key_id',
+  's3_secret_access_key',
+  'storagekey',
+  'billing_webhook_secret',
+  'platform_admin_jwt_secret',
+  'razorpay_key_secret',
+  'razorpay_webhook_secret',
+  'x-razorpay-signature',
+  'x-billing-signature',
 ]);
 
 function sanitizeMeta(value: unknown, depth = 0): unknown {

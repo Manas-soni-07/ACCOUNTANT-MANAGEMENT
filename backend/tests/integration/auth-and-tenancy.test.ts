@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAllFeaturesForLegacyTest } from '../helpers/featureFlags';
 import { createInMemoryPrisma } from '../helpers/inMemoryPrisma';
 
 const mockPrisma = createInMemoryPrisma();
@@ -14,6 +15,7 @@ let createApp: typeof import('../../src/app').createApp;
 
 beforeAll(async () => {
   process.env.NODE_ENV = 'test';
+  enableAllFeaturesForLegacyTest();
   process.env.DATABASE_URL = 'mysql://test:test@localhost:4000/accountpro';
   process.env.JWT_ACCESS_SECRET = 'test-access-secret-must-be-at-least-32-characters-long';
   process.env.JWT_REFRESH_SECRET = 'test-refresh-secret-must-be-at-least-32-characters-long';
@@ -65,11 +67,32 @@ describe('AccountPro Phase 1 API - Auth, RBAC & Multi-Tenant Isolation', () => {
       expect(res.status).toBe(201);
       expect(res.body.success).toBe(true);
       expect(res.body.data.user.role).toBe('OWNER');
+      expect(res.body.data.user.officeId).toBe(res.body.data.office.id);
       expect(res.body.data.user.email).toBe('rajesh@sharma.test');
       expect(res.body.data.user.passwordHash).toBeUndefined();
       expect(res.body.data.office.name).toBe('Sharma & Associates');
       expect(res.body.data.tokens.accessToken).toBeTruthy();
       expect(res.body.data.tokens.refreshToken).toBeTruthy();
+      expect(mockPrisma._state.offices).toHaveLength(1);
+      expect(mockPrisma._state.users).toHaveLength(1);
+    });
+
+    it('rolls back office creation atomically with no orphan office if owner creation fails', async () => {
+      const app = createApp();
+      const spy = vi
+        .spyOn(mockPrisma.user, 'create')
+        .mockRejectedValueOnce(new Error('Simulated owner creation failure'));
+
+      const res = await registerOffice(app, {
+        officeEmail: 'rollback@sharma.test',
+        ownerEmail: 'rollback-owner@sharma.test',
+      });
+
+      spy.mockRestore();
+      expect(res.status).toBe(500);
+      expect(mockPrisma._state.offices).toHaveLength(0);
+      expect(mockPrisma._state.users).toHaveLength(0);
+      expect(mockPrisma._state.refreshTokens).toHaveLength(0);
     });
 
     it('rejects duplicate office or owner email with 409 Conflict', async () => {
@@ -85,6 +108,7 @@ describe('AccountPro Phase 1 API - Auth, RBAC & Multi-Tenant Isolation', () => {
         officeEmail: 'office2@sharma.test',
       });
       expect(dupOwner.status).toBe(409);
+      expect(mockPrisma._state.offices).toHaveLength(1);
     });
 
     it('blocks registering into an existing office or injecting role on public registration', async () => {

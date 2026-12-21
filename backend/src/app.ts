@@ -31,7 +31,14 @@ export function createApp(): Express {
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
     })
   );
-  app.use(express.json({ limit: '100kb' }));
+  app.use(
+    express.json({
+      limit: '100kb',
+      verify: (req, _res, buf) => {
+        (req as express.Request).rawBody = buf.toString('utf8');
+      },
+    })
+  );
   app.use(requestLogger);
   app.use(apiRateLimiter);
 

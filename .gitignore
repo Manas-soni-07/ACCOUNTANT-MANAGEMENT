@@ -12,6 +12,8 @@ build/
 coverage/
 .expo/
 web-build/
+/storage/
+/backend/storage/
 
 # Logs & OS files
 *.log

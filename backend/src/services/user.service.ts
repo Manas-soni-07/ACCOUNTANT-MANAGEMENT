@@ -1,4 +1,5 @@
 import { RoleCode } from '../generated/prisma';
+import { isFeatureEnabled } from '../config/features';
 import { prisma } from '../config/prisma';
 import { AuthContext } from '../types/express';
 import {
@@ -11,6 +12,10 @@ import { hashPassword } from '../utils/password';
 import { CreateUserInput, ListUsersQuery } from '../validators/user.validator';
 import { recordAuditLog } from './audit.service';
 import { ensureRole, RequestMeta } from './auth.service';
+import {
+  assertCanCreateStaff,
+  assertSubscriptionAllowsWrite,
+} from './subscription.service';
 
 function sanitizeOfficeUser(user: {
   id: string;
@@ -50,6 +55,17 @@ export async function createOfficeUser(
 ) {
   assertOwner(authContext);
 
+  const targetRoleCode =
+    input.role === 'ACCOUNTANT' ? RoleCode.ACCOUNTANT : RoleCode.STAFF;
+  if (targetRoleCode === RoleCode.STAFF && !isFeatureEnabled('staffManagement')) {
+    throw new ForbiddenError(
+      'Staff account management is temporarily disabled in private office mode.',
+      'FEATURE_DISABLED'
+    );
+  }
+
+  await assertCanCreateStaff(authContext.officeId);
+
   const existing = await prisma.user.findUnique({
     where: { email: input.email },
     select: { id: true },
@@ -59,8 +75,6 @@ export async function createOfficeUser(
   }
 
   const passwordHash = await hashPassword(input.password);
-  const targetRoleCode =
-    input.role === 'ACCOUNTANT' ? RoleCode.ACCOUNTANT : RoleCode.STAFF;
 
   const createdUser = await prisma.$transaction(async (tx) => {
     const role = await ensureRole(tx, targetRoleCode);
@@ -102,11 +116,23 @@ export async function listOfficeUsers(
 ) {
   assertOwner(authContext);
 
+  const staffEnabled = isFeatureEnabled('staffManagement');
+  if (!staffEnabled && query.role === 'STAFF') {
+    throw new ForbiddenError(
+      'Staff management is temporarily disabled in private office mode.',
+      'FEATURE_DISABLED'
+    );
+  }
+
   const users = await prisma.user.findMany({
     where: {
       officeId: authContext.officeId,
       ...(typeof query.isActive === 'boolean' ? { isActive: query.isActive } : {}),
-      ...(query.role ? { role: { code: query.role as RoleCode } } : {}),
+      ...(query.role
+        ? { role: { code: query.role as RoleCode } }
+        : staffEnabled
+          ? {}
+          : { role: { code: { in: [RoleCode.OWNER, RoleCode.ACCOUNTANT] } } }),
     },
     include: {
       role: true,
@@ -129,6 +155,15 @@ export async function updateOfficeUserStatus(
     throw new BadRequestError('You cannot change your own active status');
   }
 
+  if (isActive) {
+    await assertCanCreateStaff(authContext.officeId);
+  } else {
+    await assertSubscriptionAllowsWrite(
+      authContext.officeId,
+      'updating office user status'
+    );
+  }
+
   // Strictly scope lookup by authenticated user's officeId to prevent IDOR
   const targetUser = await prisma.user.findFirst({
     where: {
@@ -146,6 +181,16 @@ export async function updateOfficeUserStatus(
 
   if (targetUser.role.code === RoleCode.OWNER) {
     throw new ForbiddenError('Owner accounts cannot be modified via this endpoint');
+  }
+
+  if (
+    targetUser.role.code === RoleCode.STAFF &&
+    !isFeatureEnabled('staffManagement')
+  ) {
+    throw new ForbiddenError(
+      'Staff management is temporarily disabled in private office mode.',
+      'FEATURE_DISABLED'
+    );
   }
 
   const updated = await prisma.$transaction(async (tx) => {

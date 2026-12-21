@@ -25,6 +25,86 @@ const envSchema = z.object({
   RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(1000).default(900000),
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(300),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(30),
+  APP_TIMEZONE: z
+    .string()
+    .default('Asia/Kolkata')
+    .refine((tz) => {
+      try {
+        Intl.DateTimeFormat(undefined, { timeZone: tz });
+        return true;
+      } catch {
+        return false;
+      }
+    }, 'APP_TIMEZONE must be a valid IANA timezone'),
+  STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  STORAGE_LOCAL_DIR: z.string().min(1).default('storage/private'),
+  MAX_DOCUMENT_SIZE_BYTES: z.coerce
+    .number()
+    .int()
+    .min(1024)
+    .max(52428800)
+    .default(10485760),
+  S3_BUCKET: z.string().optional(),
+  S3_REGION: z.string().optional(),
+  S3_ENDPOINT: z.string().optional(),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
+  S3_FORCE_PATH_STYLE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  BILLING_PROVIDER: z.enum(['disabled', 'dev_mock', 'razorpay']).default('disabled'),
+  BILLING_WEBHOOK_SECRET: z
+    .string()
+    .min(16, 'BILLING_WEBHOOK_SECRET must be at least 16 characters')
+    .default('dev-billing-webhook-secret-change-me'),
+  PLATFORM_ADMIN_JWT_SECRET: z.string().min(32).optional(),
+  RAZORPAY_KEY_ID: z.string().optional(),
+  RAZORPAY_KEY_SECRET: z.string().optional(),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  ERROR_MONITORING_WEBHOOK_URL: z.string().url().optional(),
+  // Reversible single-office feature flags (default to false for private office mode)
+  FEATURE_SAAS_BILLING: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_SUPER_ADMIN: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_PUBLIC_OFFICE_REGISTRATION: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_SUBSCRIPTION_ENFORCEMENT: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_STAFF_MANAGEMENT: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_STAFF_ATTENDANCE: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_STAFF_ASSIGNMENTS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_STAFF_WORKLOAD_REPORTS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  FEATURE_ADVANCED_REPORTS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  // Reversible flag: file upload, camera, PDF storage hidden by default in favour of Document Checklist
+  FEATURE_DOCUMENT_UPLOADS: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
 });
 
 function loadEnv() {
@@ -35,7 +115,30 @@ function loadEnv() {
       .join('; ');
     throw new Error(`Invalid environment configuration: ${formatted}`);
   }
-  return parsed.data;
+
+  const data = parsed.data;
+  if (data.NODE_ENV === 'production') {
+    if (data.CORS_ORIGIN === '*') {
+      throw new Error('CORS_ORIGIN cannot be wildcard (*) in production');
+    }
+    if (data.STORAGE_PROVIDER === 'local') {
+      throw new Error('STORAGE_PROVIDER must be configured as private s3 in production');
+    }
+    if (data.FEATURE_SUPER_ADMIN && !data.PLATFORM_ADMIN_JWT_SECRET) {
+      throw new Error('PLATFORM_ADMIN_JWT_SECRET must be set explicitly in production');
+    }
+    if (
+      data.FEATURE_SAAS_BILLING &&
+      data.BILLING_WEBHOOK_SECRET === 'dev-billing-webhook-secret-change-me'
+    ) {
+      throw new Error('BILLING_WEBHOOK_SECRET must be changed from default in production');
+    }
+    if (data.FEATURE_SAAS_BILLING && data.BILLING_PROVIDER === 'dev_mock') {
+      throw new Error('BILLING_PROVIDER cannot be dev_mock in production');
+    }
+  }
+
+  return data;
 }
 
 export const env = loadEnv();

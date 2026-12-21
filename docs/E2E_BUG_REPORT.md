@@ -1,0 +1,43 @@
+# AccountPro – Complete End-to-End Bug Report
+
+## 1. Confirmed Bugs Found and Fixed During This Audit
+
+### Backend Bugs Fixed (7)
+
+| ID | Severity | Module / File(s) | Defect Description | Fix Applied & Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **BE-01** | High | `gst.service.ts`, `incomeTax.service.ts`, `services.service.ts`, `reminder.service.ts`, `staff.service.ts` | 10 mutating status/assignment endpoints (`updateGSTRegistrationStatus`, `updateGSTReturnStatus`, `updateITRStatus`, `updateITRVerification`, `updateCatalogueService`, `updateCatalogueServiceStatus`, `updateClientServiceStatus`, `updateReminderStatus`, `reassignWorkAssignment`, `updateWorkAssignmentStatus`) bypassed `assertSubscriptionAllowsWrite`, allowing `EXPIRED`/`CANCELLED` offices to mutate workflow statuses. | Wired `await assertSubscriptionAllowsWrite(authContext.officeId, ...)` into all 10 service functions; verified `402 SUBSCRIPTION_RESTRICTED` in `e2e-full-audit.test.ts` & live TiDB `LIVE 08`. |
+| **BE-02** | High | `backend/src/services/subscription.service.ts` | `changeOfficePlan` blocked downgrading when current client/staff usage exceeded target plan quotas, but direct calls to `POST /api/v1/billing/checkout` skipped the check. | Extracted shared helper `assertPlanQuotasAllowSwitch(officeId, targetPlan)` and enforced it inside both `changeOfficePlan` and `createBillingCheckout`; verified `400` rejection in `e2e-full-audit.test.ts`. |
+| **BE-03** | Medium | `backend/src/middleware/auth.ts`, `backend/src/routes/admin.routes.ts` | `POST /api/v1/admin/auth/logout` lacked `optionalAuthenticatePlatformAdmin`, causing logout with only `Authorization: Bearer <token>` and an empty body to fail with `400`. | Added `optionalAuthenticatePlatformAdmin` middleware and mounted it on `POST /admin/auth/logout`; verified `200` + token family revocation in `e2e-full-audit.test.ts` & live TiDB `LIVE 08`. |
+| **BE-04** | Low | `attendance.validator.ts`, `attendance.routes.ts`, `attendance.controller.ts` | `GET /api/v1/attendance/staff/:staffId` omitted Zod query validation on `month` (`YYYY-MM`). | Added `staffAttendanceMonthQuerySchema` to route validation and controller; verified `400` on invalid month (`?month=bad`) in automated & live checks. |
+| **BE-05** | High | `backend/src/services/subscription.service.ts` | `processBillingWebhook` lacked state transition guards on `payment.failed` and `payment.refunded`, allowing a late stale `payment.failed` event with a new `eventId` to downgrade an already-`SUCCEEDED` payment and mark an `ACTIVE` subscription `PAST_DUE`. | Added monotonic guards preventing `payment.failed` from modifying `SUCCEEDED`/`REFUNDED` payments and restricting `payment.refunded` to `SUCCEEDED` payments; verified in `e2e-full-audit.test.ts`. |
+| **BE-06** | Medium | `backend/src/services/incomeTax.service.ts` | `updateITRStatus` un-filing a `FILED` + `VERIFIED` ITR back to an open status only reset `eVerificationStatus` when `PENDING`, leaving `VERIFIED` and `eVerificationDate` attached to an unfiled ITR. | Reset `eVerificationStatus` to `NOT_STARTED` and cleared `eVerificationDate = null` whenever transitioning away from `FILED`; verified in automated & live TiDB tests. |
+| **BE-07** | Medium | `backend/src/services/document.service.ts` | `uploadDocument` blocked linking a `CANCELLED` `documentRequestId` but silently allowed overwriting `receivedDocumentId` on an already-`RECEIVED` request. | Rejected `DocumentRequestStatus.RECEIVED` with `400 BadRequestError`; verified in automated & live TiDB tests. |
+
+### Mobile Bugs Fixed (11)
+
+| ID | Severity | Module / File(s) | Defect Description | Fix Applied & Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| **MOB-01** | High | 17 files across `mobile/src/app/**` | **35 TypeScript `typedRoutes` errors** (`/index` suffixes mismatched Expo Router's generated route definitions). | Normalized route targets to clean Expo Router paths (`/(admin)`, `/(app)/billing`, `/(app)/gst`, `/(app)/gst/returns/[id]`, etc.); `npx tsc --noEmit` now passes with **0 errors**. |
+| **MOB-02** | Medium | `mobile/src/app/(app)/profile.tsx` | Pull-to-refresh `handleRefresh` called `await refreshProfile()` without `catch`, risking an unhandled promise rejection offline. | Added `try/catch` and `ErrorBanner` feedback state. |
+| **MOB-03** | Medium | `mobile/src/app/(app)/staff/assignments.tsx` | `loadData` depended on `selectedStaffId` while also updating it, triggering extra background refetches when selecting a staff member inside the assignment modal. | Removed `selectedStaffId` from `loadData` deps via functional state update `setSelectedStaffId((prev) => prev || firstStaffId)`. |
+| **MOB-04** | Medium | `mobile/src/app/(app)/staff/[id]/index.tsx` | Executed `getStaffByIdApi` & `getStaffAssignmentsApi` before checking if a `STAFF` user was attempting to view another staff member's ID (plus ESLint `exhaustive-deps` warning). | Guarded early when `isUnauthorizedStaffView` is true and fixed hook deps (`eslint src`: 0 errors, 0 warnings). |
+| **MOB-05** | Medium | `mobile/src/app/(admin)/index.tsx` | Redirected to `/(admin)/login` while `adminStatus === 'loading'` (due to checking `!admin`). | Separated `adminStatus === 'unauthenticated'` redirect from `!admin` spinner state. |
+| **MOB-06** | Low | `mobile/src/app/_layout.tsx` | Native `SplashScreen.hideAsync()` waited only on tenant `status !== 'loading'`, hiding splash before `AdminAuthContext` completed SecureStore bootstrap. | Waited for both `status !== 'loading' && adminStatus !== 'loading'`. |
+| **MOB-07** | Medium | `GSTBadges.tsx`, `ITRBadges.tsx` | Unchecked dictionary indexing `FILING_STATUS_STYLES[status]` / `ITR_STATUS_STYLES[status]` / `EVERIF_STYLES[status]` would throw `TypeError` on unexpected enum values. | Added neutral fallback badge styles cleanly. |
+| **MOB-08** | High | `api.ts`, `adminApi.ts`, `AuthContext.tsx`, `AdminAuthContext.tsx` | Wiped SecureStore refresh/access tokens on *any* error (including transient airplane-mode/network errors) during bootstrap or refresh. | Restricted `clearTokens()`/`clearAdminTokens()` strictly to HTTP `401`/`403` auth rejections so transient offline failures don't silently destroy valid sessions. |
+| **MOB-09** | Low | `documentApi.ts`, `reportApi.ts` | Web downloads never revoked `URL.createObjectURL` blobs, and native `documentApi` fell through to unsupported `File.preview` fallback. | Added timed `URL.revokeObjectURL` cleanup and clear error message when preview/sharing are unavailable. |
+| **MOB-10** | Low | `staff/add.tsx`, `staff/[id]/edit.tsx` | Validated `joiningDate` with `/^\d{4}-\d{2}-\d{2}$/` regex instead of calendar validation (allowing e.g. `2026-02-31`). | Switched to strict `isValidIsoDate` helper. |
+| **MOB-11** | Low | `attendance/history.tsx` | `staffId` route param wasn't `Array.isArray`-normalized. | Normalized `string | string[]` param safely. |
+
+---
+
+## 2. Remaining Known Issues & Limitations (Not Blocking Automated Suite, Documented for Pre-Launch Hardening)
+
+| ID | Severity | Area | Description & Impact |
+| :--- | :--- | :--- | :--- |
+| **REM-01** | Low-Med | Backend Concurrency (`payment.service.ts`, `auth.service.ts`, `admin.service.ts`) | Simultaneous parallel requests could race on `existingAllocations` summation in `createPayment` (no `SELECT ... FOR UPDATE`), or simultaneous identical `/refresh` requests could both rotate before `revokedAt` check (`updateMany({ where: { id, revokedAt: null } })` recommended for high-concurrency prod). |
+| **REM-02** | Low | `report.service.ts` (`getOutstandingReport`) | When `financialYear` or `search` filters are active, `totalUnallocatedAdvances` sums client-level payments across the office and `pagination.total` uses `clientWiseAll.length`. |
+| **REM-03** | Low | Mobile Web Compatibility (`tokenStorage.ts`, `receipt.ts`) | `expo-secure-store` has no web fallback for `app.json`'s `"web"` target (`Share.share` on web receipts requires HTTPS or clipboard fallback); Android/iOS native SecureStore works as designed. |
+| **REM-04** | Low | Mobile Large Lists & Modals UX | Client pickers in 5 screens pre-load `limit: 100` instead of server search; 4 create/edit modals (`documents/requests.tsx`, `documents/[id].tsx`, `services/[id]/index.tsx`, `team.tsx`) lack inner `ScrollView` wrapping; report/attendance text filters trigger requests without debounce. |
+| **REM-05** | Blocker (Launch) | Production Infrastructure & Device QA | Live Razorpay checkout credentials, live private S3 bucket testing (`STORAGE_PROVIDER=s3`), antivirus/malware upload scanning, live TiDB/S3 backup & restore drills, and interactive Android physical device QA remain unexecuted. |
