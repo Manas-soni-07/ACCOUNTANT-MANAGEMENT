@@ -15,6 +15,7 @@ web-build/
 .vercel/
 /storage/
 /backend/storage/
+/backend/public/
 
 # Logs & OS files
 *.log
