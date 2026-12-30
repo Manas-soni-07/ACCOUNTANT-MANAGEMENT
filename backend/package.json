@@ -8,6 +8,11 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "dev:qa": "node scripts/run-qa.mjs dev",
+    "qa:check": "node scripts/run-qa.mjs check",
+    "migrate:qa": "node scripts/run-qa.mjs migrate",
+    "migrate:qa:status": "node scripts/run-qa.mjs migrate:status",
+    "seed:qa:synthetic": "node scripts/run-qa.mjs seed:synthetic",
     "build": "prisma generate && tsc && node -e \"require('fs').cpSync('src/generated','dist/generated',{recursive:true})\"",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",

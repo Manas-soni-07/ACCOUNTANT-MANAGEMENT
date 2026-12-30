@@ -131,6 +131,53 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
+function normalizeTaxIdentifier(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const cleaned = value.trim().replace(/\s+/g, '').toUpperCase();
+  return cleaned.length === 0 ? null : cleaned;
+}
+
+async function assertNoDuplicatePanOrGstin(
+  officeId: string,
+  identifiers: { panNumber?: string | null; gstin?: string | null },
+  excludeClientId?: string
+): Promise<void> {
+  const normalizedPan = normalizeTaxIdentifier(identifiers.panNumber);
+  const normalizedGstin = normalizeTaxIdentifier(identifiers.gstin);
+
+  if (normalizedPan) {
+    const duplicatePan = await prisma.client.findFirst({
+      where: {
+        officeId,
+        panNumber: normalizedPan,
+        ...(excludeClientId ? { id: { not: excludeClientId } } : {}),
+      },
+      select: { id: true, name: true, clientCode: true },
+    });
+    if (duplicatePan) {
+      throw new ConflictError(
+        `A client with PAN ${normalizedPan} already exists in your office (${duplicatePan.name} - ${duplicatePan.clientCode})`
+      );
+    }
+  }
+
+  if (normalizedGstin) {
+    const duplicateGstin = await prisma.client.findFirst({
+      where: {
+        officeId,
+        gstin: normalizedGstin,
+        ...(excludeClientId ? { id: { not: excludeClientId } } : {}),
+      },
+      select: { id: true, name: true, clientCode: true },
+    });
+    if (duplicateGstin) {
+      throw new ConflictError(
+        `A client with GSTIN ${normalizedGstin} already exists in your office (${duplicateGstin.name} - ${duplicateGstin.clientCode})`
+      );
+    }
+  }
+}
+
 export async function createClient(
   authContext: AuthContext,
   input: CreateClientInput,
@@ -154,6 +201,13 @@ export async function createClient(
     }
   }
 
+  const normalizedPan = normalizeTaxIdentifier(input.panNumber);
+  const normalizedGstin = normalizeTaxIdentifier(input.gstin);
+  await assertNoDuplicatePanOrGstin(authContext.officeId, {
+    panNumber: normalizedPan,
+    gstin: normalizedGstin,
+  });
+
   const maxAttempts = input.clientCode ? 1 : MAX_AUTO_CODE_ATTEMPTS;
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -176,8 +230,8 @@ export async function createClient(
             city: input.city ?? null,
             state: input.state ?? null,
             pincode: input.pincode ?? null,
-            panNumber: input.panNumber ?? null,
-            gstin: input.gstin ?? null,
+            panNumber: normalizedPan,
+            gstin: normalizedGstin,
             clientType: input.clientType as ClientType,
             notes: input.notes ?? null,
             status: ClientStatus.ACTIVE,
@@ -386,6 +440,24 @@ export async function updateClient(
     }
   }
 
+  const nextPan =
+    input.panNumber !== undefined
+      ? normalizeTaxIdentifier(input.panNumber)
+      : undefined;
+  const nextGstin =
+    input.gstin !== undefined
+      ? normalizeTaxIdentifier(input.gstin)
+      : undefined;
+
+  await assertNoDuplicatePanOrGstin(
+    authContext.officeId,
+    {
+      panNumber: nextPan,
+      gstin: nextGstin,
+    },
+    existing.id
+  );
+
   const updateData: Prisma.ClientUncheckedUpdateManyInput = {};
   if (input.clientCode !== undefined) updateData.clientCode = input.clientCode;
   if (input.name !== undefined) updateData.name = input.name;
@@ -397,8 +469,8 @@ export async function updateClient(
   if (input.city !== undefined) updateData.city = input.city;
   if (input.state !== undefined) updateData.state = input.state;
   if (input.pincode !== undefined) updateData.pincode = input.pincode;
-  if (input.panNumber !== undefined) updateData.panNumber = input.panNumber;
-  if (input.gstin !== undefined) updateData.gstin = input.gstin;
+  if (input.panNumber !== undefined) updateData.panNumber = nextPan;
+  if (input.gstin !== undefined) updateData.gstin = nextGstin;
   if (input.clientType !== undefined)
     updateData.clientType = input.clientType as ClientType;
   if (input.notes !== undefined) updateData.notes = input.notes;

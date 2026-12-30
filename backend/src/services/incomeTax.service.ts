@@ -14,6 +14,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../utils/errors';
+import { getStartOfDayInOfficeTz } from '../utils/timezone';
 import {
   CreateITRInput,
   isMatchingAssessmentYear,
@@ -52,11 +53,8 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
-function getStartOfTodayUTC(): Date {
-  const now = new Date();
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0)
-  );
+function getStartOfTodayInOfficeTz(): Date {
+  return getStartOfDayInOfficeTz(new Date());
 }
 
 interface ITRWithRelations {
@@ -123,7 +121,7 @@ const itrInclude = {
 } as const;
 
 function sanitizeITR(record: ITRWithRelations) {
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const isOverdue =
     record.dueDate < startOfToday &&
     OPEN_FILING_STATUSES.includes(record.filingStatus);
@@ -354,7 +352,9 @@ export async function listITRs(
       : {}),
     ...(query.filingStatus
       ? { filingStatus: query.filingStatus as ITRFilingStatus }
-      : {}),
+      : query.pendingOnly
+        ? { filingStatus: { in: OPEN_FILING_STATUSES } }
+        : {}),
     ...(query.eVerificationStatus
       ? {
           eVerificationStatus:
@@ -821,7 +821,7 @@ export async function updateITRVerification(
 export async function getITRStats(authContext: AuthContext) {
   assertCanAccessITR(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const upcomingEnd = new Date(startOfToday.getTime() + 14 * 24 * 60 * 60 * 1000);
 
   const [
@@ -915,7 +915,7 @@ export async function getUpcomingITRs(
 ) {
   assertCanAccessITR(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const days = query.days ?? 14;
   const limit = query.limit ?? 20;
   const endDate = new Date(startOfToday.getTime() + days * 24 * 60 * 60 * 1000);
@@ -943,7 +943,7 @@ export async function getOverdueITRs(
 ) {
   assertCanAccessITR(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const limit = query.limit ?? 20;
 
   const records = await prisma.incomeTaxReturn.findMany({

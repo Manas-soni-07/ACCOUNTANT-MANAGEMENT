@@ -14,6 +14,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../utils/errors';
+import { getStartOfDayInOfficeTz } from '../utils/timezone';
 import {
   CreateCatalogueServiceInput,
   CreateClientServiceInput,
@@ -174,11 +175,8 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
-function getStartOfTodayUTC(): Date {
-  const now = new Date();
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0)
-  );
+function getStartOfTodayInOfficeTz(): Date {
+  return getStartOfDayInOfficeTz(new Date());
 }
 
 export async function ensureOfficeServiceDefaults(
@@ -314,7 +312,7 @@ const clientServiceInclude = {
 } as const;
 
 function sanitizeClientService(record: ClientServiceWithRelations) {
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const isOverdue = Boolean(
     record.dueDate &&
       record.dueDate < startOfToday &&
@@ -1001,7 +999,11 @@ export async function listClientServices(
         }
       : {}),
     ...(query.officeServiceId ? { officeServiceId: query.officeServiceId } : {}),
-    ...(query.filingStatus ? { filingStatus: query.filingStatus } : {}),
+    ...(query.filingStatus
+      ? { filingStatus: query.filingStatus }
+      : query.pendingOnly
+        ? { filingStatus: { in: OPEN_WORK_STATUSES } }
+        : {}),
     ...(query.financialYear ? { financialYear: query.financialYear } : {}),
     ...(query.quarter ? { quarter: query.quarter } : {}),
     ...(query.assignedToId ? { assignedToId: query.assignedToId } : {}),
@@ -1407,7 +1409,7 @@ export async function getServiceStats(authContext: AuthContext) {
   await ensureOfficeServiceDefaults(authContext.officeId);
 
   const officeId = authContext.officeId;
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const upcomingCutoff = new Date(
     startOfToday.getTime() + 14 * 24 * 60 * 60 * 1000
   );
@@ -1530,7 +1532,7 @@ export async function getUpcomingServices(
 ) {
   assertCanAccessServices(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const cutoff = new Date(
     startOfToday.getTime() + query.days * 24 * 60 * 60 * 1000
   );
@@ -1558,7 +1560,7 @@ export async function getOverdueServices(
 ) {
   assertCanAccessServices(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
 
   const items = await prisma.clientService.findMany({
     where: {

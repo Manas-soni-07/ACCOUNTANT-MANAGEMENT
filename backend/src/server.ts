@@ -1,5 +1,5 @@
 import { createApp } from './app';
-import { env } from './config/env';
+import { env, extractDatabaseName } from './config/env';
 import { disconnectDatabase } from './config/prisma';
 import { logger } from './utils/logger';
 
@@ -12,6 +12,8 @@ const server = app.listen(env.PORT, HOST, () => {
     host: HOST,
     port: env.PORT,
     nodeEnv: env.NODE_ENV,
+    qaMode: env.ACCOUNTPRO_ENV === 'qa' || env.QA_MODE,
+    databaseName: extractDatabaseName(env.DATABASE_URL),
   });
 });
 

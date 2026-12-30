@@ -19,7 +19,11 @@ import {
   hashRefreshToken,
   signAccessToken,
 } from '../utils/tokens';
-import { LoginInput, RegisterOfficeInput } from '../validators/auth.validator';
+import {
+  LoginInput,
+  RegisterOfficeInput,
+  UpdateOwnProfileInput,
+} from '../validators/auth.validator';
 import { recordAuditLog } from './audit.service';
 import { ensureDefaultPlans, initializeOfficeTrialSubscription } from './subscription.service';
 
@@ -72,6 +76,8 @@ export function sanitizeAuthUser(user: {
   officeId: string;
   fullName: string;
   email: string;
+  phone?: string | null;
+  designation?: string | null;
   isActive: boolean;
   lastLoginAt: Date | null;
   createdAt: Date;
@@ -95,6 +101,8 @@ export function sanitizeAuthUser(user: {
       officeId: user.officeId,
       fullName: user.fullName,
       email: user.email,
+      phone: user.phone ?? null,
+      designation: user.designation ?? null,
       role: user.role.code,
       roleName: user.role.name,
       isActive: user.isActive,
@@ -575,4 +583,70 @@ export async function getCurrentProfile(authContext: AuthContext) {
   }
 
   return sanitizeAuthUser(user);
+}
+
+export async function updateOwnProfile(
+  authContext: AuthContext,
+  input: UpdateOwnProfileInput,
+  meta: RequestMeta
+) {
+  const existing = await prisma.user.findFirst({
+    where: {
+      id: authContext.userId,
+      officeId: authContext.officeId,
+    },
+    include: {
+      role: true,
+      office: true,
+    },
+  });
+
+  if (
+    !existing ||
+    !existing.isActive ||
+    !existing.office.isActive ||
+    existing.office.isSuspended
+  ) {
+    throw new UnauthorizedError('Session is no longer active');
+  }
+
+  if (existing.role.code === RoleCode.STAFF && !isFeatureEnabled('staffManagement')) {
+    throw new ForbiddenError(
+      'Only Owner and Accountant accounts can access this private office.',
+      'FEATURE_DISABLED'
+    );
+  }
+
+  const updateData: Prisma.UserUncheckedUpdateInput = {};
+  if (input.fullName !== undefined) updateData.fullName = input.fullName;
+  if (input.phone !== undefined) updateData.phone = input.phone;
+  if (input.designation !== undefined) updateData.designation = input.designation;
+
+  const updated = await prisma.$transaction(async (tx) => {
+    const row = await tx.user.update({
+      where: { id: existing.id },
+      data: updateData,
+      include: {
+        role: true,
+        office: true,
+      },
+    });
+
+    await recordAuditLog(tx, {
+      officeId: authContext.officeId,
+      actorUserId: authContext.userId,
+      action: 'USER_PROFILE_UPDATED',
+      targetType: 'User',
+      targetId: existing.id,
+      metadata: {
+        updatedFields: Object.keys(updateData),
+      },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return row;
+  });
+
+  return sanitizeAuthUser(updated);
 }

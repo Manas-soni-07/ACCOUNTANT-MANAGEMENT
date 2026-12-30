@@ -1156,8 +1156,14 @@ export async function getOutstandingReport(
     ? serviceWiseAll.filter((s) => s.outstandingAmount > 0)
     : serviceWiseAll;
 
+  const hasServiceScopeFilter = Boolean(query.financialYear || query.search);
+  const matchedClientIds = new Set(clientAggMap.keys());
+
   let totalUnallocatedAdvancesPaise = 0;
   for (const [cId, received] of receivedClientMap.entries()) {
+    if (hasServiceScopeFilter && !matchedClientIds.has(cId)) {
+      continue;
+    }
     const allocated = allocClientMap.get(cId) ?? 0;
     totalUnallocatedAdvancesPaise += Math.max(0, received - allocated);
   }
@@ -1203,6 +1209,14 @@ export async function getOutstandingReport(
       totalUnallocatedAdvancesFormatted: formatInrFromPaise(
         totalUnallocatedAdvancesPaise
       ),
+      unallocatedAdvancesScope: query.financialYear
+        ? ('MATCHED_CLIENTS_ALL_YEARS' as const)
+        : query.clientId || query.search
+          ? ('FILTERED_CLIENTS' as const)
+          : ('OFFICE_WIDE' as const),
+      unallocatedAdvancesNote: query.financialYear
+        ? 'Payments do not store a financial year field; unallocated advances reflect client-level totals across all years for clients matching the filtered services.'
+        : null,
       clientsWithOutstanding: clientWiseAll.filter(
         (c) => c.outstandingAmount > 0
       ).length,
@@ -1217,6 +1231,8 @@ export async function getOutstandingReport(
       limit: query.limit,
       total: clientWiseAll.length,
       totalPages: Math.ceil(clientWiseAll.length / query.limit),
+      clientWiseTotal: clientWiseAll.length,
+      serviceWiseTotal: filteredServices.length,
     },
   };
 }

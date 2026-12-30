@@ -310,6 +310,11 @@ export const listClientServicesQuerySchema = z.object({
   category: serviceCategorySchema.optional(),
   officeServiceId: z.string().trim().min(1).max(64).optional(),
   filingStatus: clientServiceStatusSchema.optional(),
+  pendingOnly: z
+    .preprocess(
+      (val) => (val === 'true' ? true : val === 'false' ? false : val),
+      z.boolean().optional()
+    ),
   financialYear: z
     .string()
     .trim()

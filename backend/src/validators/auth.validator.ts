@@ -46,7 +46,42 @@ export const logoutSchema = z
   })
   .strict();
 
+function optionalNullableTrimmed(minLen: number, maxLen: number, label: string) {
+  return z.preprocess(
+    (val) => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      if (typeof val !== 'string') return val;
+      const trimmed = val.trim();
+      return trimmed.length === 0 ? null : trimmed;
+    },
+    z
+      .string()
+      .min(minLen, `${label} must be at least ${minLen} characters`)
+      .max(maxLen, `${label} must not exceed ${maxLen} characters`)
+      .nullable()
+      .optional()
+  );
+}
+
+export const updateOwnProfileSchema = z
+  .object({
+    fullName: z
+      .string()
+      .trim()
+      .min(2, 'Full name must be at least 2 characters')
+      .max(120, 'Full name must not exceed 120 characters')
+      .optional(),
+    phone: optionalNullableTrimmed(6, 20, 'Phone number'),
+    designation: optionalNullableTrimmed(1, 100, 'Designation'),
+  })
+  .strict()
+  .refine((data) => Object.values(data).some((v) => v !== undefined), {
+    message: 'At least one field must be provided for update',
+  });
+
 export type RegisterOfficeInput = z.infer<typeof registerOfficeSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RefreshInput = z.infer<typeof refreshSchema>;
 export type LogoutInput = z.infer<typeof logoutSchema>;
+export type UpdateOwnProfileInput = z.infer<typeof updateOwnProfileSchema>;

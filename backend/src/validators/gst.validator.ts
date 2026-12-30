@@ -378,6 +378,11 @@ export const listGSTReturnsQuerySchema = z.object({
   taxPeriod: taxPeriodSchema.optional(),
   returnType: normalizedReturnTypeSchema.optional(),
   filingStatus: gstFilingStatusSchema.optional(),
+  pendingOnly: z
+    .preprocess(
+      (val) => (val === 'true' ? true : val === 'false' ? false : val),
+      z.boolean().optional()
+    ),
   assignedToId: z.string().trim().min(1).max(64).optional(),
   clientId: z.string().trim().min(1).max(64).optional(),
   gstRegistrationId: z.string().trim().min(1).max(64).optional(),

@@ -5,6 +5,7 @@ import {
   meHandler,
   refreshHandler,
   registerOfficeHandler,
+  updateMeHandler,
 } from '../controllers/auth.controller';
 import { authenticate, optionalAuthenticate } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/rateLimit';
@@ -15,6 +16,7 @@ import {
   logoutSchema,
   refreshSchema,
   registerOfficeSchema,
+  updateOwnProfileSchema,
 } from '../validators/auth.validator';
 
 const router = Router();
@@ -49,5 +51,11 @@ router.post(
 );
 
 router.get('/me', authenticate, meHandler);
+router.patch(
+  '/me',
+  authenticate,
+  validate({ body: updateOwnProfileSchema }),
+  updateMeHandler
+);
 
 export default router;

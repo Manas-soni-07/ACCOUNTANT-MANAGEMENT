@@ -663,9 +663,17 @@ export function createInMemoryPrisma() {
     c: ClientRecord,
     where: Record<string, any> = {}
   ): boolean => {
-    if (where.id !== undefined && c.id !== where.id) return false;
+    if (where.id !== undefined) {
+      if (typeof where.id === 'object' && where.id !== null) {
+        if (where.id.not !== undefined && c.id === where.id.not) return false;
+      } else if (c.id !== where.id) {
+        return false;
+      }
+    }
     if (where.officeId !== undefined && c.officeId !== where.officeId) return false;
     if (where.clientCode !== undefined && c.clientCode !== where.clientCode) return false;
+    if (where.panNumber !== undefined && c.panNumber !== where.panNumber) return false;
+    if (where.gstin !== undefined && c.gstin !== where.gstin) return false;
     if (where.status !== undefined && c.status !== where.status) return false;
     if (where.clientType !== undefined && c.clientType !== where.clientType) return false;
     if (where.createdAt && typeof where.createdAt === 'object') {

@@ -15,6 +15,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from '../utils/errors';
+import { getStartOfDayInOfficeTz } from '../utils/timezone';
 import {
   CreateGSTRegistrationInput,
   CreateGSTReturnInput,
@@ -55,11 +56,8 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
-function getStartOfTodayUTC(): Date {
-  const now = new Date();
-  return new Date(
-    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0, 0)
-  );
+function getStartOfTodayInOfficeTz(): Date {
+  return getStartOfDayInOfficeTz(new Date());
 }
 
 interface GSTRegistrationWithRelations {
@@ -161,7 +159,7 @@ function sanitizeGSTRegistration(reg: GSTRegistrationWithRelations) {
 }
 
 function sanitizeGSTReturn(ret: GSTReturnWithRelations) {
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const isOverdue =
     ret.dueDate < startOfToday &&
     PENDING_FILING_STATUSES.includes(ret.filingStatus);
@@ -768,7 +766,9 @@ export async function listGSTReturns(
       : {}),
     ...(query.filingStatus
       ? { filingStatus: query.filingStatus as GSTFilingStatus }
-      : {}),
+      : query.pendingOnly
+        ? { filingStatus: { in: PENDING_FILING_STATUSES } }
+        : {}),
     ...(query.assignedToId ? { assignedToId: query.assignedToId } : {}),
     ...(query.clientId ? { clientId: query.clientId } : {}),
     ...(query.gstRegistrationId
@@ -1079,7 +1079,7 @@ export async function updateGSTReturnStatus(
 export async function getGSTStats(authContext: AuthContext) {
   assertCanAccessGST(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const upcomingEnd = new Date(startOfToday.getTime() + 14 * 24 * 60 * 60 * 1000);
 
   const [
@@ -1164,7 +1164,7 @@ export async function getUpcomingGSTReturns(
 ) {
   assertCanAccessGST(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const days = query.days ?? 14;
   const limit = query.limit ?? 20;
   const endDate = new Date(startOfToday.getTime() + days * 24 * 60 * 60 * 1000);
@@ -1192,7 +1192,7 @@ export async function getOverdueGSTReturns(
 ) {
   assertCanAccessGST(authContext);
 
-  const startOfToday = getStartOfTodayUTC();
+  const startOfToday = getStartOfTodayInOfficeTz();
   const limit = query.limit ?? 20;
 
   const returns = await prisma.gSTReturn.findMany({

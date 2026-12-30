@@ -23,6 +23,11 @@ import {
   paiseToPrismaDecimal,
 } from '../utils/money';
 import {
+  getDateKeyInTimezone,
+  getEndOfDayInOfficeTz,
+  getStartOfDayInOfficeTz,
+} from '../utils/timezone';
+import {
   ClientPaymentHistoryQuery,
   CreatePaymentInput,
   ListPaymentsQuery,
@@ -63,33 +68,13 @@ function isUniqueConstraintError(err: unknown): boolean {
   );
 }
 
-function startOfDayUTC(dt: Date): Date {
-  return new Date(
-    Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate(), 0, 0, 0, 0)
-  );
-}
-
-function endOfDayUTC(dt: Date): Date {
-  return new Date(
-    Date.UTC(
-      dt.getUTCFullYear(),
-      dt.getUTCMonth(),
-      dt.getUTCDate(),
-      23,
-      59,
-      59,
-      999
-    )
-  );
-}
-
 async function generateNextReceiptNumber(
   tx: Prisma.TransactionClient,
   officeId: string,
   receivedAt: Date,
   attempt = 0
 ): Promise<string> {
-  const year = receivedAt.getUTCFullYear();
+  const year = Number.parseInt(getDateKeyInTimezone(receivedAt).slice(0, 4), 10);
   const prefix = `RCPT-${year}-`;
 
   const existingPayments = await tx.clientPayment.findMany({
@@ -498,8 +483,8 @@ function buildPaymentsWhereClause(
   }
   if (query.dateFrom || query.dateTo) {
     where.receivedAt = {
-      ...(query.dateFrom ? { gte: startOfDayUTC(query.dateFrom) } : {}),
-      ...(query.dateTo ? { lte: endOfDayUTC(query.dateTo) } : {}),
+      ...(query.dateFrom ? { gte: getStartOfDayInOfficeTz(query.dateFrom) } : {}),
+      ...(query.dateTo ? { lte: getEndOfDayInOfficeTz(query.dateTo) } : {}),
     };
   }
   if (query.search) {
@@ -996,8 +981,8 @@ export async function getPaymentStats(
     query.dateFrom || query.dateTo
       ? {
           receivedAt: {
-            ...(query.dateFrom ? { gte: startOfDayUTC(query.dateFrom) } : {}),
-            ...(query.dateTo ? { lte: endOfDayUTC(query.dateTo) } : {}),
+            ...(query.dateFrom ? { gte: getStartOfDayInOfficeTz(query.dateFrom) } : {}),
+            ...(query.dateTo ? { lte: getEndOfDayInOfficeTz(query.dateTo) } : {}),
           },
         }
       : {};

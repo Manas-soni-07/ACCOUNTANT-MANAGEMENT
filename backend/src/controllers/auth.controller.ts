@@ -48,3 +48,21 @@ export async function meHandler(req: Request, res: Response): Promise<void> {
     data: profile,
   });
 }
+
+export async function updateMeHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  if (!req.auth) {
+    throw new UnauthorizedError('Authentication required');
+  }
+  const profile = await authService.updateOwnProfile(
+    req.auth,
+    req.body,
+    getRequestMeta(req)
+  );
+  res.status(200).json({
+    success: true,
+    data: profile,
+  });
+}

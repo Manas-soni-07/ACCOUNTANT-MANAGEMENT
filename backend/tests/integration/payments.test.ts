@@ -94,7 +94,8 @@ async function setupOfficeWithTeam(
 async function createClient(
   app: ReturnType<typeof createApp>,
   token: string,
-  name: string
+  name: string,
+  panNumber = 'ABCDE1234F'
 ) {
   const res = await request(app)
     .post('/api/v1/clients')
@@ -102,7 +103,7 @@ async function createClient(
     .send({
       name,
       mobile: '9876543210',
-      panNumber: 'ABCDE1234F',
+      panNumber,
       clientType: 'BUSINESS',
     });
   expect(res.status).toBe(201);
@@ -237,8 +238,8 @@ describe('AccountPro Phase 6 API - Client Payments Management & Multi-Tenant Sec
     it('rejects invalid amounts, decimal precision >2, invalid methods, over-allocations, and cross-client allocations', async () => {
       const app = createApp();
       const office = await setupOfficeWithTeam(app, 'val');
-      const client1 = await createClient(app, office.ownerToken, 'ABC Traders');
-      const client2 = await createClient(app, office.ownerToken, 'XYZ Co');
+      const client1 = await createClient(app, office.ownerToken, 'ABC Traders', 'ABCDE1234F');
+      const client2 = await createClient(app, office.ownerToken, 'XYZ Co', 'XYZAB5678G');
 
       const svc1 = await createClientService(
         app,

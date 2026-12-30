@@ -290,6 +290,11 @@ export const listITRQuerySchema = z.object({
   returnType: normalizedITRTypeSchema.optional(),
   filingNature: itrFilingNatureSchema.optional(),
   filingStatus: itrFilingStatusSchema.optional(),
+  pendingOnly: z
+    .preprocess(
+      (val) => (val === 'true' ? true : val === 'false' ? false : val),
+      z.boolean().optional()
+    ),
   eVerificationStatus: itrEVerificationStatusSchema.optional(),
   assignedToId: z.string().trim().min(1).max(64).optional(),
   clientId: z.string().trim().min(1).max(64).optional(),
