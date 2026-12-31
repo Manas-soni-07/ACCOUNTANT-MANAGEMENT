@@ -66,3 +66,25 @@ export async function updateMeHandler(
     data: profile,
   });
 }
+
+export async function requestOtpHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  const result = await authService.requestLoginOtp(req.body, getRequestMeta(req));
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+}
+
+export async function verifyOtpHandler(
+  req: Request,
+  res: Response
+): Promise<void> {
+  const result = await authService.verifyLoginOtp(req.body, getRequestMeta(req));
+  res.status(200).json({
+    success: true,
+    data: result,
+  });
+}

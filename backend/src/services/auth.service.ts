@@ -1,12 +1,15 @@
 import crypto from 'crypto';
 import { RoleCode, Prisma, PrismaClient } from '../generated/prisma';
+import { env } from '../config/env';
 import { isFeatureEnabled } from '../config/features';
 import { prisma } from '../config/prisma';
 import { AuthContext } from '../types/express';
 import {
+  AppError,
   BadRequestError,
   ConflictError,
   ForbiddenError,
+  TooManyRequestsError,
   UnauthorizedError,
 } from '../utils/errors';
 import {
@@ -22,9 +25,12 @@ import {
 import {
   LoginInput,
   RegisterOfficeInput,
+  RequestOtpInput,
   UpdateOwnProfileInput,
+  VerifyOtpInput,
 } from '../validators/auth.validator';
 import { recordAuditLog } from './audit.service';
+import { isEmailDeliveryConfigured, sendLoginOtpEmail } from './email.service';
 import { ensureDefaultPlans, initializeOfficeTrialSubscription } from './subscription.service';
 
 export interface RequestMeta {
@@ -649,4 +655,284 @@ export async function updateOwnProfile(
   });
 
   return sanitizeAuthUser(updated);
+}
+
+function computeOtpHash(email: string, otp: string): string {
+  const secret = env.OTP_HMAC_SECRET ?? env.JWT_ACCESS_SECRET;
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`${email.toLowerCase()}:${otp}`)
+    .digest('hex');
+}
+
+function timingSafeHexEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  const bufA = Buffer.from(a, 'hex');
+  const bufB = Buffer.from(b, 'hex');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export async function requestLoginOtp(input: RequestOtpInput, meta: RequestMeta) {
+  if (!isEmailDeliveryConfigured()) {
+    throw new AppError(
+      'Email OTP is not configured on the server yet. Please sign in using Email & Password, or configure SMTP_USER and SMTP_PASS.',
+      503,
+      'EMAIL_NOT_CONFIGURED'
+    );
+  }
+
+  const expiresInSeconds = env.OTP_EXPIRES_MINUTES * 60;
+  const resendAfterSeconds = env.OTP_RESEND_COOLDOWN_SECONDS;
+  const genericResponse = {
+    message:
+      'If an active account exists for this email, a 6-digit OTP has been sent.',
+    expiresInSeconds,
+    resendAfterSeconds,
+  };
+
+  const user = await prisma.user.findUnique({
+    where: { email: input.email },
+    include: { role: true, office: true },
+  });
+
+  if (
+    !user ||
+    !user.isActive ||
+    !user.office.isActive ||
+    user.office.isSuspended ||
+    (user.role.code === RoleCode.STAFF && !isFeatureEnabled('staffManagement'))
+  ) {
+    return genericResponse;
+  }
+
+  // Enforce resend cooldown per user
+  if (resendAfterSeconds > 0) {
+    const cooldownCutoff = new Date(Date.now() - resendAfterSeconds * 1000);
+    const recentOtp = await prisma.emailOtp.findFirst({
+      where: {
+        userId: user.id,
+        createdAt: { gte: cooldownCutoff },
+      },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true, createdAt: true },
+    });
+    if (recentOtp) {
+      throw new TooManyRequestsError(
+        `Please wait ${resendAfterSeconds} seconds before requesting another OTP.`
+      );
+    }
+  }
+
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpHash = computeOtpHash(input.email, otp);
+  const expiresAt = new Date(Date.now() + expiresInSeconds * 1000);
+
+  const createdOtp = await prisma.$transaction(async (tx) => {
+    await tx.emailOtp.updateMany({
+      where: {
+        userId: user.id,
+        consumedAt: null,
+      },
+      data: { consumedAt: new Date() },
+    });
+
+    const row = await tx.emailOtp.create({
+      data: {
+        officeId: user.officeId,
+        userId: user.id,
+        email: input.email,
+        otpHash,
+        expiresAt,
+        ipAddress: meta.ipAddress?.slice(0, 64) ?? null,
+      },
+    });
+
+    await recordAuditLog(tx, {
+      officeId: user.officeId,
+      actorUserId: user.id,
+      action: 'OTP_REQUESTED',
+      targetType: 'EmailOtp',
+      targetId: row.id,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return row;
+  });
+
+  try {
+    await sendLoginOtpEmail({
+      to: user.email,
+      recipientName: user.fullName,
+      otp,
+      expiresMinutes: env.OTP_EXPIRES_MINUTES,
+    });
+  } catch {
+    // Invalidate OTP if email dispatch failed so it can never be guessed/reused
+    await prisma.emailOtp.update({
+      where: { id: createdOtp.id },
+      data: { consumedAt: new Date() },
+    });
+    throw new AppError(
+      'Unable to send OTP email right now. Please try again or sign in with password.',
+      502,
+      'EMAIL_SEND_FAILED'
+    );
+  }
+
+  return genericResponse;
+}
+
+export async function verifyLoginOtp(input: VerifyOtpInput, meta: RequestMeta) {
+  const user = await prisma.user.findUnique({
+    where: { email: input.email },
+    include: { role: true, office: true },
+  });
+
+  if (!user) {
+    throw new UnauthorizedError('Invalid or expired OTP', 'INVALID_OTP');
+  }
+
+  if (!user.isActive || !user.office.isActive || user.office.isSuspended) {
+    throw new UnauthorizedError(
+      user.office.isSuspended
+        ? 'Your office account is suspended. Contact platform support.'
+        : 'Your account or office is currently inactive. Contact your office owner.',
+      user.office.isSuspended ? 'OFFICE_SUSPENDED' : 'ACCOUNT_INACTIVE'
+    );
+  }
+
+  if (user.role.code === RoleCode.STAFF && !isFeatureEnabled('staffManagement')) {
+    throw new ForbiddenError(
+      'Only Owner and Accountant accounts can access this private office.',
+      'FEATURE_DISABLED'
+    );
+  }
+
+  const latestOtp = await prisma.emailOtp.findFirst({
+    where: {
+      userId: user.id,
+      email: input.email,
+      consumedAt: null,
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  const now = new Date();
+  if (
+    !latestOtp ||
+    latestOtp.expiresAt <= now ||
+    latestOtp.attempts >= env.OTP_MAX_ATTEMPTS
+  ) {
+    await recordAuditLog(prisma, {
+      officeId: user.officeId,
+      actorUserId: user.id,
+      action: 'OTP_LOGIN_FAILED',
+      targetType: 'User',
+      targetId: user.id,
+      metadata: { reason: 'missing_or_expired' },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+    throw new UnauthorizedError('Invalid or expired OTP', 'INVALID_OTP');
+  }
+
+  const expectedHash = computeOtpHash(input.email, input.otp);
+  const matches = timingSafeHexEqual(latestOtp.otpHash, expectedHash);
+
+  if (!matches) {
+    const nextAttempts = latestOtp.attempts + 1;
+    const exhausted = nextAttempts >= env.OTP_MAX_ATTEMPTS;
+    await prisma.$transaction(async (tx) => {
+      await tx.emailOtp.update({
+        where: { id: latestOtp.id },
+        data: {
+          attempts: nextAttempts,
+          ...(exhausted ? { consumedAt: now } : {}),
+        },
+      });
+      await recordAuditLog(tx, {
+        officeId: user.officeId,
+        actorUserId: user.id,
+        action: 'OTP_LOGIN_FAILED',
+        targetType: 'EmailOtp',
+        targetId: latestOtp.id,
+        metadata: { attempts: nextAttempts, exhausted },
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      });
+    });
+    throw new UnauthorizedError(
+      exhausted
+        ? 'Too many wrong attempts. Please request a new OTP.'
+        : 'Invalid or expired OTP',
+      'INVALID_OTP'
+    );
+  }
+
+  const refresh = generateRefreshToken();
+  const familyId = crypto.randomUUID();
+
+  const updatedUser = await prisma.$transaction(async (tx) => {
+    const consumed = await tx.emailOtp.updateMany({
+      where: {
+        id: latestOtp.id,
+        consumedAt: null,
+      },
+      data: { consumedAt: now },
+    });
+
+    if (consumed.count === 0) {
+      throw new UnauthorizedError('Invalid or expired OTP', 'INVALID_OTP');
+    }
+
+    const u = await tx.user.update({
+      where: { id: user.id },
+      data: { lastLoginAt: now },
+      include: {
+        role: true,
+        office: true,
+      },
+    });
+
+    await tx.refreshToken.create({
+      data: {
+        officeId: u.officeId,
+        userId: u.id,
+        tokenHash: refresh.tokenHash,
+        familyId,
+        expiresAt: refresh.expiresAt,
+        ipAddress: meta.ipAddress?.slice(0, 64) ?? null,
+        userAgent: meta.userAgent?.slice(0, 255) ?? null,
+      },
+    });
+
+    await recordAuditLog(tx, {
+      officeId: u.officeId,
+      actorUserId: u.id,
+      action: 'OTP_LOGIN',
+      targetType: 'User',
+      targetId: u.id,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+    });
+
+    return u;
+  });
+
+  const accessToken = signAccessToken({
+    sub: updatedUser.id,
+    officeId: updatedUser.officeId,
+    role: updatedUser.role.code,
+  });
+
+  return {
+    ...sanitizeAuthUser(updatedUser),
+    tokens: {
+      accessToken,
+      refreshToken: refresh.rawToken,
+      expiresAt: refresh.expiresAt,
+    },
+  };
 }

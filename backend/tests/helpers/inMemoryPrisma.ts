@@ -219,6 +219,19 @@ interface RefreshTokenRecord {
   createdAt: Date;
 }
 
+interface EmailOtpRecord {
+  id: string;
+  officeId: string;
+  userId: string;
+  email: string;
+  otpHash: string;
+  attempts: number;
+  expiresAt: Date;
+  consumedAt: Date | null;
+  ipAddress: string | null;
+  createdAt: Date;
+}
+
 interface AuditLogRecord {
   id: string;
   officeId: string;
@@ -512,6 +525,7 @@ export function createInMemoryPrisma() {
     offices: [] as OfficeRecord[],
     users: [] as UserRecord[],
     refreshTokens: [] as RefreshTokenRecord[],
+    emailOtps: [] as EmailOtpRecord[],
     auditLogs: [] as AuditLogRecord[],
     clients: [] as ClientRecord[],
     gstRegistrations: [] as GSTRegistrationRecord[],
@@ -551,6 +565,7 @@ export function createInMemoryPrisma() {
     state.offices = [];
     state.users = [];
     state.refreshTokens = [];
+    state.emailOtps = [];
     state.auditLogs = [];
     state.clients = [];
     state.gstRegistrations = [];
@@ -1965,6 +1980,99 @@ export function createInMemoryPrisma() {
             Object.assign(user, data, { updatedAt: new Date() });
             count += 1;
           }
+        }
+        return { count };
+      },
+    },
+
+    emailOtp: {
+      findFirst: async ({
+        where,
+        orderBy,
+      }: {
+        where?: {
+          id?: string;
+          userId?: string;
+          email?: string;
+          consumedAt?: Date | null;
+          createdAt?: { gte?: Date };
+        };
+        orderBy?: { createdAt?: 'asc' | 'desc' };
+      }) => {
+        let rows = state.emailOtps.filter((o) => {
+          if (where?.id !== undefined && o.id !== where.id) return false;
+          if (where?.userId !== undefined && o.userId !== where.userId) return false;
+          if (where?.email !== undefined && o.email !== where.email) return false;
+          if (where?.consumedAt !== undefined && o.consumedAt !== where.consumedAt) {
+            return false;
+          }
+          if (
+            where?.createdAt?.gte !== undefined &&
+            o.createdAt.getTime() < where.createdAt.gte.getTime()
+          ) {
+            return false;
+          }
+          return true;
+        });
+        if (orderBy?.createdAt === 'desc') {
+          rows = rows.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+        } else if (orderBy?.createdAt === 'asc') {
+          rows = rows.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+        }
+        return rows[0] ? { ...rows[0] } : null;
+      },
+      create: async ({
+        data,
+      }: {
+        data: Omit<EmailOtpRecord, 'id' | 'attempts' | 'consumedAt' | 'createdAt'>;
+      }) => {
+        const created: EmailOtpRecord = {
+          id: crypto.randomUUID(),
+          officeId: data.officeId,
+          userId: data.userId,
+          email: data.email,
+          otpHash: data.otpHash,
+          attempts: 0,
+          expiresAt: data.expiresAt,
+          consumedAt: null,
+          ipAddress: data.ipAddress ?? null,
+          createdAt: new Date(),
+        };
+        state.emailOtps.push(created);
+        return { ...created };
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Partial<EmailOtpRecord>;
+      }) => {
+        const row = state.emailOtps.find((o) => o.id === where.id);
+        if (!row) throw new Error('EmailOtp not found');
+        Object.assign(row, data);
+        return { ...row };
+      },
+      updateMany: async ({
+        where,
+        data,
+      }: {
+        where?: {
+          id?: string;
+          userId?: string;
+          consumedAt?: Date | null;
+        };
+        data: Partial<EmailOtpRecord>;
+      }) => {
+        let count = 0;
+        for (const o of state.emailOtps) {
+          if (where?.id !== undefined && o.id !== where.id) continue;
+          if (where?.userId !== undefined && o.userId !== where.userId) continue;
+          if (where?.consumedAt !== undefined && o.consumedAt !== where.consumedAt) {
+            continue;
+          }
+          Object.assign(o, data);
+          count += 1;
         }
         return { count };
       },

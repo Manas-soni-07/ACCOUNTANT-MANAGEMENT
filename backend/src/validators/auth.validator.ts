@@ -80,8 +80,26 @@ export const updateOwnProfileSchema = z
     message: 'At least one field must be provided for update',
   });
 
+export const requestOtpSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email('Invalid email address').max(255),
+  })
+  .strict();
+
+export const verifyOtpSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email('Invalid email address').max(255),
+    otp: z
+      .string()
+      .trim()
+      .regex(/^\d{6}$/, 'Enter a valid 6-digit OTP'),
+  })
+  .strict();
+
 export type RegisterOfficeInput = z.infer<typeof registerOfficeSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RefreshInput = z.infer<typeof refreshSchema>;
 export type LogoutInput = z.infer<typeof logoutSchema>;
 export type UpdateOwnProfileInput = z.infer<typeof updateOwnProfileSchema>;
+export type RequestOtpInput = z.infer<typeof requestOtpSchema>;
+export type VerifyOtpInput = z.infer<typeof verifyOtpSchema>;

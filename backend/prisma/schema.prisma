@@ -269,6 +269,7 @@ model Office {
 
   users            User[]
   refreshTokens    RefreshToken[]
+  emailOtps        EmailOtp[]
   auditLogs        AuditLog[]
   clients          Client[]
   gstRegistrations GSTRegistration[]
@@ -312,6 +313,7 @@ model User {
   office                    Office                  @relation(fields: [officeId], references: [id], onDelete: Cascade)
   role                      Role                    @relation(fields: [roleId], references: [id], onDelete: Restrict)
   refreshTokens             RefreshToken[]
+  emailOtps                 EmailOtp[]
   auditLogs                 AuditLog[]              @relation("AuditActor")
   createdClients            Client[]                @relation("ClientCreator")
   createdGstRegistrations   GSTRegistration[]       @relation("GSTRegistrationCreator")
@@ -365,6 +367,28 @@ model RefreshToken {
   @@index([familyId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+model EmailOtp {
+  id         String    @id @default(cuid())
+  officeId   String
+  userId     String
+  email      String    @db.VarChar(255)
+  otpHash    String    @db.VarChar(128)
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  ipAddress  String?   @db.VarChar(64)
+  createdAt  DateTime  @default(now())
+
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, createdAt])
+  @@index([userId, consumedAt])
+  @@index([officeId])
+  @@index([expiresAt])
+  @@map("email_otps")
 }
 
 model AuditLog {

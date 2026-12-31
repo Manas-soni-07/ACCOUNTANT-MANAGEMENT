@@ -5,7 +5,9 @@ import {
   meHandler,
   refreshHandler,
   registerOfficeHandler,
+  requestOtpHandler,
   updateMeHandler,
+  verifyOtpHandler,
 } from '../controllers/auth.controller';
 import { authenticate, optionalAuthenticate } from '../middleware/auth';
 import { authRateLimiter } from '../middleware/rateLimit';
@@ -16,7 +18,9 @@ import {
   logoutSchema,
   refreshSchema,
   registerOfficeSchema,
+  requestOtpSchema,
   updateOwnProfileSchema,
+  verifyOtpSchema,
 } from '../validators/auth.validator';
 
 const router = Router();
@@ -34,6 +38,20 @@ router.post(
   authRateLimiter,
   validate({ body: loginSchema }),
   loginHandler
+);
+
+router.post(
+  '/otp/request',
+  authRateLimiter,
+  validate({ body: requestOtpSchema }),
+  requestOtpHandler
+);
+
+router.post(
+  '/otp/verify',
+  authRateLimiter,
+  validate({ body: verifyOtpSchema }),
+  verifyOtpHandler
 );
 
 router.post(
